@@ -34,41 +34,35 @@ struct Cli {
     address: String,
     /// a single port, range of ports (ex: 21-711), or comma seperated list of ports
     #[arg(short, long)]
-    ports: Option<String>
+    ports: Option<String>,
 }
 
 fn check_port_value(port: u16) {
-    if port < MIN_PORT || port > MAX_PORT {
+    if !(MIN_PORT..=MAX_PORT).contains(&port) {
         print_and_exit("ERROR: Invalid port value.", 1);
     }
 }
 
 fn parse_comma_seperated_ports(ports: &str) -> Result<Vec<u16>, ParseIntError> {
     let mut list = vec![];
-    let mut split = ports.split(",");
-    loop {
-        match split.next() {
-            Some(p) => {
-                let port: u16 = p.parse::<u16>()?;
-                check_port_value(port);
-                list.push(port);
-            }
-            None => break
-        }
+    for p in ports.split(",") {
+        let port: u16 = p.parse::<u16>()?;
+        check_port_value(port);
+        list.push(port);
     }
 
-    return Ok(list);
+    Ok(list)
 }
 
 fn parse_port_range(ports: &str) -> Result<Vec<u16>, ParseIntError> {
     let mut split = ports.split("-");
     let start: u16 = match split.next() {
         Some(v) => v.parse::<u16>()?,
-        None => panic!("range value is not valid, see netscan --help for more info")
+        None => panic!("range value is not valid, see netscan --help for more info"),
     };
     let end: u16 = match split.next() {
         Some(v) => v.parse::<u16>()?,
-        None => panic!("range value is not valid, see netscan --help for more info")
+        None => panic!("range value is not valid, see netscan --help for more info"),
     };
 
     check_port_value(start);
@@ -80,10 +74,10 @@ fn parse_port_range(ports: &str) -> Result<Vec<u16>, ParseIntError> {
 
     let mut list = vec![];
     (start..=end).into_iter().for_each(|x| list.push(x));
-    return Ok(list);
+    Ok(list)
 }
 
-fn parse_ports_str(ports_opt: Option<String>) -> Result<Vec<u16>, String> { 
+fn parse_ports_str(ports_opt: Option<String>) -> Result<Vec<u16>, String> {
     if ports_opt.is_none() {
         return Ok((1..DEFAULT_MAX).collect::<Vec<u16>>());
     }
@@ -99,10 +93,10 @@ fn parse_ports_str(ports_opt: Option<String>) -> Result<Vec<u16>, String> {
 
     if ports.contains(",") {
         let result = parse_comma_seperated_ports(ports);
-        
+
         match result {
             Ok(list) => return Ok(list),
-            Err(_) => return Err(parseint_err_msg)
+            Err(_) => return Err(parseint_err_msg),
         };
     }
 
@@ -111,7 +105,7 @@ fn parse_ports_str(ports_opt: Option<String>) -> Result<Vec<u16>, String> {
 
         match result {
             Ok(list) => return Ok(list),
-            Err(_) => return Err(parseint_err_msg)
+            Err(_) => return Err(parseint_err_msg),
         }
     }
 
@@ -129,11 +123,15 @@ fn output_hosts(hosts: Vec<HashMap<&str, HostInfo>>) {
     }
     println!(
         "{}",
-        "\nIP                 Open Ports".to_string().truecolor(R, G, B)
+        "\nIP                 Open Ports"
+            .to_string()
+            .truecolor(R, G, B)
     );
     println!(
         "{}",
-        "-----------------------------".to_string().truecolor(R, G, B)
+        "-----------------------------"
+            .to_string()
+            .truecolor(R, G, B)
     );
     for host in hosts {
         for (_, host_info) in host {
@@ -150,7 +148,7 @@ fn main() {
     let mut ports_list = vec![];
 
     match ports {
-        Ok(ref list) => ports_list=list.to_vec(),
+        Ok(ref list) => ports_list = list.to_vec(),
         Err(ref error) => print_and_exit(error, 0),
     }
 
@@ -158,7 +156,9 @@ fn main() {
     println!("Target IP: {}", target.truecolor(R, G, B));
     println!(
         "Ports: {}",
-        ports_from_user.unwrap_or("All ports".to_string()).truecolor(R, G, B)
+        ports_from_user
+            .unwrap_or("All ports".to_string())
+            .truecolor(R, G, B)
     );
 
     let hosts = scan(&target, ports_list);

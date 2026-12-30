@@ -1,10 +1,9 @@
+use rand::random;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::str::FromStr;
 use std::time::Duration;
-use rand::random;
-use ping;
 
 use super::hostinfo::*;
 
@@ -33,7 +32,7 @@ fn cidr_to_ip_addresses(cidr: &str) -> Result<Vec<String>, Box<dyn std::error::E
 
     let ip_num = u32::from_be_bytes(ip.octets());
 
-    let mask = !((1 << (32 - prefix_len)) -1);
+    let mask = !((1 << (32 - prefix_len)) - 1);
     let network_addr = ip_num & mask;
     let broadcast_addr = network_addr | !mask;
 
@@ -43,24 +42,21 @@ fn cidr_to_ip_addresses(cidr: &str) -> Result<Vec<String>, Box<dyn std::error::E
         ip_addresses.push(ip.to_string());
     }
 
-    return Ok(ip_addresses);
+    Ok(ip_addresses)
 }
 
 fn is_ip_reachable(ip: &str, timeout: Duration) -> bool {
     let addr = ip.parse().unwrap();
-    let is_reachable = match ping::ping(
+
+    ping::ping(
         addr,
         Some(timeout),
         Some(166),
         Some(3),
         Some(5),
         Some(&random()),
-    ) {
-        Ok(_) => true,
-        Err(_) => false
-    };
-
-    return is_reachable;
+    )
+    .is_ok()
 }
 
 fn is_valid_cidr_size(cidr_size: &str) -> bool {
@@ -71,23 +67,20 @@ fn is_valid_cidr_size(cidr_size: &str) -> bool {
     if cidr_size.is_empty() {
         return false;
     }
-    
+
     let int = match str_to_u8(cidr_size) {
         Ok(int) => int,
-        Err(_) => return false
+        Err(_) => return false,
     };
-    return 1 <= int && int <= 32;
+    (1..=32).contains(&int)
 }
 
 fn str_to_u8(s: &str) -> Result<u8, std::num::ParseIntError> {
-    return s.parse::<u8>();
+    s.parse::<u8>()
 }
 
 fn is_valid_ip(ip_str: &str) -> bool {
-    match IpAddr::from_str(ip_str) {
-        Ok(_) => true,
-        Err(_) => false
-    }
+    IpAddr::from_str(ip_str).is_ok()
 }
 
 pub fn scan(ip_range: &str, ports: Vec<u16>) -> Vec<HashMap<&str, HostInfo>> {
@@ -104,10 +97,10 @@ pub fn scan(ip_range: &str, ports: Vec<u16>) -> Vec<HashMap<&str, HostInfo>> {
         }
         return hosts;
     }
-    
-    let ips = match cidr_to_ip_addresses(ip_range){
+
+    let ips = match cidr_to_ip_addresses(ip_range) {
         Ok(ips) => ips,
-        Err(_) => return vec![]
+        Err(_) => return vec![],
     };
     for ip in ips {
         let host = scan_ports(ip, ports.clone());
@@ -116,7 +109,7 @@ pub fn scan(ip_range: &str, ports: Vec<u16>) -> Vec<HashMap<&str, HostInfo>> {
         }
     }
 
-    return hosts;
+    hosts
 }
 
 fn scan_ports(ip: String, ports: Vec<u16>) -> HashMap<&'static str, HostInfo> {
@@ -138,16 +131,16 @@ fn scan_ports(ip: String, ports: Vec<u16>) -> HashMap<&'static str, HostInfo> {
 
     host.insert("ip", HostInfo::Ip(ip));
     host.insert("open_parts", HostInfo::Ports(open_ports));
-    return host;
+    host
 }
 
 fn get_banner(mut stream: TcpStream) -> String {
     let request = b"GET / HTTP/1.1\r\n\r\n";
     stream.write_all(request).unwrap();
     let mut buffer = [0; 1024];
-    stream.read(&mut buffer).unwrap();
-    let thing = String::from_utf8_lossy(&buffer);
-    return parse_server(&thing.to_string());
+    let bytes_read = stream.read(&mut buffer).unwrap();
+    let thing = String::from_utf8_lossy(&buffer[..bytes_read]);
+    parse_server(thing.as_ref())
 }
 
 fn remove_blank_lines(text: &str) -> String {
@@ -172,7 +165,9 @@ fn parse_server(banner: &str) -> String {
             continue;
         }
 
-        if !line.to_lowercase().contains("server:") { continue }
+        if !line.to_lowercase().contains("server:") {
+            continue;
+        }
 
         let mut parts = line.splitn(2, ':');
         let key = parts.next().unwrap().trim();
@@ -187,7 +182,7 @@ fn parse_server(banner: &str) -> String {
     if let Some(s) = map.get("Server") {
         return s.to_string();
     }
-    return "Service info not available.".to_string();
+    "Service info not available.".to_string()
 }
 
 #[cfg(test)]
@@ -196,27 +191,24 @@ mod tests {
 
     #[test]
     fn test_cidr_to_ip_addresses() -> Result<(), Box<dyn std::error::Error>> {
-        let expected_ips : Vec<String> = [
-            "192.168.1.2",
-            "192.168.1.3"
-        ].map(String::from).to_vec();
+        let expected_ips: Vec<String> = ["192.168.1.2", "192.168.1.3"].map(String::from).to_vec();
         assert_eq!(expected_ips, cidr_to_ip_addresses("192.168.1.2/31")?);
-        return Ok(());
+        Ok(())
     }
-    
+
     #[test]
     fn test_cidr_to_ip_addresses_errors() {
         // Empty CIDR
         let result = cidr_to_ip_addresses("");
-        assert!(matches!(result, Err(_)));
+        assert!(result.is_err());
 
         // Invalid CIDR format (too many parts)
         let result = cidr_to_ip_addresses("192.168.1.0/24/32");
-        assert!(matches!(result, Err(_)));
+        assert!(result.is_err());
 
         // Invalid CIDR format (too few parts)
         let result = cidr_to_ip_addresses("192.168.1.0");
-        assert!(matches!(result, Err(_)));
+        assert!(result.is_err());
 
         // Invalid IP address
         let result = cidr_to_ip_addresses("invalid/24");
@@ -224,32 +216,32 @@ mod tests {
 
         // Invalid prefix length
         let result = cidr_to_ip_addresses("192.168.1.0/64");
-        assert!(matches!(result, Err(_)));
+        assert!(result.is_err());
     }
 
     #[test]
     fn test_is_ip_reachable() {
         let duration = Duration::from_secs(3);
-        assert_eq!(true, is_ip_reachable("127.0.0.1", duration));
-        assert_eq!(false, is_ip_reachable("10.1.1.10", duration));
+        assert!(is_ip_reachable("127.0.0.1", duration));
+        assert!(!is_ip_reachable("10.1.1.10", duration));
     }
 
     #[test]
     fn test_is_valid_cidr_size() {
-        assert_eq!(true, is_valid_cidr_size("1"));
-        assert_eq!(true, is_valid_cidr_size("21"));
-        assert_eq!(true, is_valid_cidr_size("32"));
-        assert_eq!(false, is_valid_cidr_size("1k"));
-        assert_eq!(false, is_valid_cidr_size(" 7"));
-        assert_eq!(false, is_valid_cidr_size(""));
+        assert!(is_valid_cidr_size("1"));
+        assert!(is_valid_cidr_size("21"));
+        assert!(is_valid_cidr_size("32"));
+        assert!(!is_valid_cidr_size("1k"));
+        assert!(!is_valid_cidr_size(" 7"));
+        assert!(!is_valid_cidr_size(""));
     }
 
     #[test]
     fn test_is_valid_ip() {
-        assert_eq!(true, is_valid_ip("192.168.1.1"));
-        assert_eq!(true, is_valid_ip("10.0.11.100"));
-        assert_eq!(false, is_valid_ip("22.256.1.1"));
-        assert_eq!(false, is_valid_ip("192.168,1.1"));
-        assert_eq!(false, is_valid_ip("This is an invalid IP address"));
+        assert!(is_valid_ip("192.168.1.1"));
+        assert!(is_valid_ip("10.0.11.100"));
+        assert!(!is_valid_ip("22.256.1.1"));
+        assert!(!is_valid_ip("192.168,1.1"));
+        assert!(!is_valid_ip("This is an invalid IP address"));
     }
 }
