@@ -22,6 +22,28 @@ To run the unit tests:
 
 `cargo test`
 
+## Git hooks
+This repo uses [pre-commit](https://pre-commit.com) to check every commit.  GitHub Actions runs the same hooks on pushes to `main` and `dev`, and on pull requests.
+
+| Hook | Checks |
+| --- | --- |
+| gitleaks | Hardcoded secrets |
+| semgrep | Insecure code patterns |
+| cargo fmt | Formatting |
+| cargo check | Types |
+| cargo clippy | Lints |
+| cargo audit | Dependencies with known vulnerabilities |
+
+To turn the hooks on (once per clone):
+
+`pre-commit install`
+
+To run them on the whole repo:
+
+`pre-commit run --all-files`
+
+The first run takes a few minutes, because pre-commit downloads and builds the tools.
+
 ## Usage
 
 Below are the command line arguments that can be passed to netscan.

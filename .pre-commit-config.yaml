@@ -1,0 +1,64 @@
+# Runs on every commit once installed with `pre-commit install`.
+# GitHub Actions runs these same hooks: see .github/workflows/hooks.yml
+default_install_hook_types: [pre-commit]
+default_stages: [pre-commit]
+
+repos:
+  # Secret scanning
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+        name: gitleaks (staged changes)
+      # The hook above only sees staged changes, and CI has none, so CI also
+      # runs this one:
+      #   pre-commit run gitleaks-history --hook-stage manual
+      - id: gitleaks
+        alias: gitleaks-history
+        name: gitleaks (full history)
+        entry: gitleaks git --redact --verbose
+        always_run: true
+        stages: [manual]
+
+  # Static security analysis (semgrep supports Rust directly)
+  - repo: https://github.com/semgrep/pre-commit
+    rev: v1.190.0
+    hooks:
+      - id: semgrep
+        types: [rust]
+        args: [--config=p/rust, --error, --metrics=off, --disable-version-check, --quiet]
+
+  - repo: local
+    hooks:
+      # Formatting (ruff format)
+      - id: cargo-fmt
+        name: cargo fmt
+        entry: cargo fmt --all -- --check
+        language: system
+        types: [rust]
+        pass_filenames: false
+
+      # Type checking (mypy)
+      - id: cargo-check
+        name: cargo check
+        entry: cargo check --locked --all-targets
+        language: system
+        files: (\.rs|^Cargo\.(toml|lock))$
+        pass_filenames: false
+
+      # Linting (ruff check)
+      - id: cargo-clippy
+        name: cargo clippy
+        entry: cargo clippy --locked --all-targets -- -D warnings
+        language: system
+        files: (\.rs|^Cargo\.(toml|lock))$
+        pass_filenames: false
+
+      # Known vulnerabilities in dependencies (pip-audit)
+      - id: cargo-audit
+        name: cargo audit
+        entry: cargo-audit audit --deny unsound --deny yanked
+        language: rust
+        additional_dependencies: ["cli:cargo-audit:0.23.0"]
+        files: ^Cargo\.(toml|lock)$
+        pass_filenames: false
