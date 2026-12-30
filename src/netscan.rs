@@ -141,10 +141,6 @@ fn scan_ports(ip: String, ports: Vec<u16>) -> HashMap<&'static str, HostInfo> {
     return host;
 }
 
-fn print_type_of<T>(_: &T) {
-    println!("{}", std::any::type_name::<T>())
-}
-
 fn get_banner(mut stream: TcpStream) -> String {
     let request = b"GET / HTTP/1.1\r\n\r\n";
     stream.write_all(request).unwrap();
