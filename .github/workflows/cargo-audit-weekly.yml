@@ -1,0 +1,22 @@
+name: cargo-audit-weekly
+
+# GitHub emails the owner of this schedule when the run fails.
+on:
+  schedule:
+    - cron: "17 13 * * 1" # Mondays, 13:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the cargo audit hook
+        run: pipx run pre-commit==4.7.0 run cargo-audit --all-files --verbose
