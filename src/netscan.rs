@@ -158,7 +158,7 @@ mod tests {
     fn test_is_ip_reachable() {
         let duration = Duration::from_secs(3);
         assert!(is_ip_reachable("127.0.0.1", duration));
-        assert!(!is_ip_reachable("10.1.1.10", duration));
+        assert!(!is_ip_reachable("192.0.2.1", duration));
     }
 
     #[test]
