@@ -1,6 +1,5 @@
 use clap::Parser;
 use colored::*;
-use std::collections::HashMap;
 use std::num::ParseIntError;
 use std::process::exit;
 
@@ -8,7 +7,7 @@ mod text_colors;
 use text_colors::*;
 
 mod hostinfo;
-use hostinfo::HostInfo;
+use hostinfo::Host;
 
 mod netscan;
 use netscan::scan;
@@ -79,7 +78,7 @@ fn parse_port_range(ports: &str) -> Result<Vec<u16>, ParseIntError> {
 
 fn parse_ports_str(ports_opt: Option<String>) -> Result<Vec<u16>, String> {
     if ports_opt.is_none() {
-        return Ok((1..DEFAULT_MAX).collect::<Vec<u16>>());
+        return Ok((1..=DEFAULT_MAX).collect::<Vec<u16>>());
     }
 
     let ports: &str = &ports_opt.unwrap();
@@ -112,12 +111,12 @@ fn parse_ports_str(ports_opt: Option<String>) -> Result<Vec<u16>, String> {
     Err(parseint_err_msg)
 }
 
-fn print_and_exit(msg: &str, code: i32) {
+fn print_and_exit(msg: &str, code: i32) -> ! {
     println!("{}", msg);
     exit(code);
 }
 
-fn output_hosts(hosts: Vec<HashMap<&str, HostInfo>>) {
+fn output_hosts(hosts: Vec<Host>) {
     if hosts.is_empty() {
         print_and_exit("\nNo hosts found.", 0);
     }
@@ -134,9 +133,7 @@ fn output_hosts(hosts: Vec<HashMap<&str, HostInfo>>) {
             .truecolor(R, G, B)
     );
     for host in hosts {
-        for (_, host_info) in host {
-            println!("{}", host_info);
-        }
+        println!("{}", host);
     }
 }
 
@@ -144,23 +141,28 @@ fn main() {
     let args = Cli::parse();
     let target = args.address;
     let ports_from_user = args.ports.clone();
-    let ports = parse_ports_str(args.ports);
-    let mut ports_list = vec![];
-
-    match ports {
-        Ok(ref list) => ports_list = list.to_vec(),
-        Err(ref error) => print_and_exit(error, 0),
-    }
+    let ports_list = parse_ports_str(args.ports).unwrap_or_else(|e| print_and_exit(&e, 1));
 
     println!("{}", BANNER.truecolor(R, G, B));
     println!("Target IP: {}", target.truecolor(R, G, B));
     println!(
         "Ports: {}",
         ports_from_user
-            .unwrap_or("All ports".to_string())
+            .unwrap_or(format!("1-{DEFAULT_MAX}"))
             .truecolor(R, G, B)
     );
 
-    let hosts = scan(&target, ports_list);
+    let hosts = scan(&target, ports_list).unwrap_or_else(|e| print_and_exit(&e.to_string(), 1));
     output_hosts(hosts);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_default_ports_include_1024() {
+        let ports = parse_ports_str(None).unwrap();
+        assert_eq!((Some(&1), Some(&1024)), (ports.first(), ports.last()));
+    }
 }

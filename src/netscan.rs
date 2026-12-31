@@ -1,6 +1,6 @@
 use rand::random;
-use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::collections::{BTreeMap, HashMap};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::str::FromStr;
 use std::time::Duration;
@@ -83,54 +83,51 @@ fn is_valid_ip(ip_str: &str) -> bool {
     IpAddr::from_str(ip_str).is_ok()
 }
 
-pub fn scan(ip_range: &str, ports: Vec<u16>) -> Vec<HashMap<&str, HostInfo>> {
-    let mut hosts: Vec<HashMap<&str, HostInfo>> = Vec::new();
-
-    if !ip_range.contains('/') {
-        if !is_valid_ip(ip_range) {
-            return vec![];
+fn check_ping_permission() -> Result<(), Box<dyn std::error::Error>> {
+    // Check loopback once: pinging a broadcast address also fails with
+    // PermissionDenied, so errors from scanned hosts are ambiguous.
+    let loopback = Ipv4Addr::LOCALHOST.into();
+    match ping::ping(loopback, Some(Duration::from_secs(1)), None, None, None, None) {
+        Err(ping::Error::IoError { error }) if error.kind() == ErrorKind::PermissionDenied => {
+            Err("ERROR: No permission to send pings. Run netscan as root, or give it the cap_net_raw capability.".into())
         }
-
-        let host = scan_ports(ip_range.to_string(), ports);
-        if !host.is_empty() {
-            hosts.push(host);
-        }
-        return hosts;
+        _ => Ok(()),
     }
-
-    let ips = match cidr_to_ip_addresses(ip_range) {
-        Ok(ips) => ips,
-        Err(_) => return vec![],
-    };
-    for ip in ips {
-        let host = scan_ports(ip, ports.clone());
-        if !host.is_empty() {
-            hosts.push(host);
-        }
-    }
-
-    hosts
 }
 
-fn scan_ports(ip: String, ports: Vec<u16>) -> HashMap<&'static str, HostInfo> {
-    let mut host = HashMap::new();
-    let duration = Duration::from_secs(1);
+pub fn scan(ip_range: &str, ports: Vec<u16>) -> Result<Vec<Host>, Box<dyn std::error::Error>> {
+    let ips = if ip_range.contains('/') {
+        cidr_to_ip_addresses(ip_range)?
+    } else if is_valid_ip(ip_range) {
+        vec![ip_range.to_string()]
+    } else {
+        return Err("ERROR: Invalid IP address".into());
+    };
+    check_ping_permission()?;
 
-    if !is_ip_reachable(&ip, duration) {
-        return host;
+    Ok(ips
+        .into_iter()
+        .filter_map(|ip| scan_ports(ip, &ports))
+        .collect())
+}
+
+fn scan_ports(ip: String, ports: &[u16]) -> Option<Host> {
+    if !is_ip_reachable(&ip, Duration::from_secs(1)) {
+        return None;
     }
 
-    let mut open_ports: HashMap<u16, String> = HashMap::new();
-    ports.into_iter().for_each(|port| {
+    let mut open_ports = BTreeMap::new();
+    for &port in ports {
         let socket_addr = SocketAddr::new(ip.parse().unwrap(), port);
         if let Ok(stream) = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(3)) {
             open_ports.insert(port, get_banner(stream));
         }
-    });
+    }
 
-    host.insert("ip", HostInfo::Ip(ip));
-    host.insert("open_parts", HostInfo::Ports(open_ports));
-    host
+    Some(Host {
+        ip,
+        ports: open_ports,
+    })
 }
 
 fn get_banner(mut stream: TcpStream) -> String {
@@ -176,8 +173,8 @@ fn parse_server(banner: &str) -> String {
         let key = parts.next().unwrap().trim();
         let value = parts.next().unwrap().trim();
 
-        if key == "Server" {
-            map.insert(key.to_string(), value.to_string());
+        if key.eq_ignore_ascii_case("server") {
+            map.insert("Server".to_string(), value.to_string());
             break;
         }
     }
@@ -247,6 +244,20 @@ mod tests {
         });
         assert_eq!("Service info not available.", get_banner(client));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn test_parse_server_ignores_header_case() {
+        for name in ["Server", "server"] {
+            let banner = format!("HTTP/1.1 200 OK\r\n{name}: demo/1\r\nX-A: b\r\n\r\n");
+            assert_eq!("demo/1", parse_server(&banner));
+        }
+    }
+
+    #[test]
+    fn test_scan_reports_invalid_targets() {
+        assert!(scan("10.0.0.0/99", vec![80]).is_err());
+        assert!(scan("not-an-ip", vec![80]).is_err());
     }
 
     #[test]
