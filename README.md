@@ -30,8 +30,7 @@ This repo uses [pre-commit](https://pre-commit.com) to check every commit.  GitH
 | gitleaks | Hardcoded secrets |
 | semgrep | Insecure code patterns |
 | cargo fmt | Formatting |
-| cargo check | Types |
-| cargo clippy | Lints |
+| cargo clippy | Types and lints |
 | cargo audit | Dependencies with known vulnerabilities |
 
 To turn the hooks on (once per clone):

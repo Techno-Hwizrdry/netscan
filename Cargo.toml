@@ -7,4 +7,3 @@ edition = "2021"
 clap = { version = "4.5.10", features = ["derive"] }
 colored = "2"
 ping = "0.5.2"
-rand = "0.10.5"

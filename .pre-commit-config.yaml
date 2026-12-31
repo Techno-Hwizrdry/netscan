@@ -1,7 +1,5 @@
 # Runs on every commit once installed with `pre-commit install`.
 # GitHub Actions runs these same hooks: see .github/workflows/hooks.yml
-default_install_hook_types: [pre-commit]
-default_stages: [pre-commit]
 
 repos:
   # Secret scanning
@@ -38,15 +36,7 @@ repos:
         types: [rust]
         pass_filenames: false
 
-      # Type checking (mypy)
-      - id: cargo-check
-        name: cargo check
-        entry: cargo check --locked --all-targets
-        language: system
-        files: (\.rs|^Cargo\.(toml|lock))$
-        pass_filenames: false
-
-      # Linting (ruff check)
+      # Type checking (mypy) and linting (ruff check)
       - id: cargo-clippy
         name: cargo clippy
         entry: cargo clippy --locked --all-targets -- -D warnings
@@ -57,7 +47,8 @@ repos:
       # Known vulnerabilities in dependencies (pip-audit)
       - id: cargo-audit
         name: cargo audit
-        entry: cargo-audit audit --deny unsound --deny yanked
+        # cargo-audit runs git itself; without this it overwrites the staging area.
+        entry: env -u GIT_INDEX_FILE -u GIT_DIR cargo-audit audit --deny unsound --deny yanked
         language: rust
         additional_dependencies: ["cli:cargo-audit:0.23.0"]
         files: ^Cargo\.(toml|lock)$

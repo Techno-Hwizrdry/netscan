@@ -1,5 +1,4 @@
-use rand::random;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::str::FromStr;
@@ -7,76 +6,30 @@ use std::time::Duration;
 
 use super::hostinfo::*;
 
-fn cidr_to_ip_addresses(cidr: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    if cidr.is_empty() {
-        return Err("ERROR: Invalid CIDR format".into());
-    }
-
-    let cidr_parts: Vec<&str> = cidr.split('/').collect();
-    if cidr_parts.len() != 2 {
-        return Err("ERROR: Invalid CIDR format".into());
-    }
-
-    let ip_str = cidr_parts[0];
-    if !ip_str.parse::<Ipv4Addr>().is_ok() {
-        return Err("ERROR: Invalid IP of CIDR address".into());
-    }
-
-    let prefix_len_str = cidr_parts[1];
-    if !is_valid_cidr_size(prefix_len_str) {
-        return Err("ERROR: Invalid size of CIDR address".into());
-    }
-
-    let ip: Ipv4Addr = ip_str.parse().expect("parse failed");
-    let prefix_len = prefix_len_str.parse::<u8>()?;
-
-    let ip_num = u32::from_be_bytes(ip.octets());
+fn cidr_to_ip_addresses(cidr: &str) -> Result<Vec<String>, &'static str> {
+    let (ip, prefix_len) = cidr.split_once('/').ok_or("ERROR: Invalid CIDR format")?;
+    let ip: Ipv4Addr = ip
+        .parse()
+        .map_err(|_| "ERROR: Invalid IP of CIDR address")?;
+    let prefix_len = prefix_len
+        .parse::<u8>()
+        .ok()
+        .filter(|len| (1..=32).contains(len))
+        .ok_or("ERROR: Invalid size of CIDR address")?;
 
     let mask = !((1 << (32 - prefix_len)) - 1);
-    let network_addr = ip_num & mask;
+    let network_addr = u32::from(ip) & mask;
     let broadcast_addr = network_addr | !mask;
 
-    let mut ip_addresses = Vec::new();
-    for ip_num in network_addr..=broadcast_addr {
-        let ip = Ipv4Addr::from(ip_num.to_be_bytes());
-        ip_addresses.push(ip.to_string());
-    }
-
-    Ok(ip_addresses)
+    Ok((network_addr..=broadcast_addr)
+        .map(|ip| Ipv4Addr::from(ip).to_string())
+        .collect())
 }
 
 fn is_ip_reachable(ip: &str, timeout: Duration) -> bool {
     let addr = ip.parse().unwrap();
 
-    ping::ping(
-        addr,
-        Some(timeout),
-        Some(166),
-        Some(3),
-        Some(5),
-        Some(&random()),
-    )
-    .is_ok()
-}
-
-fn is_valid_cidr_size(cidr_size: &str) -> bool {
-    if !cidr_size.parse::<u64>().is_ok() {
-        return false;
-    }
-
-    if cidr_size.is_empty() {
-        return false;
-    }
-
-    let int = match str_to_u8(cidr_size) {
-        Ok(int) => int,
-        Err(_) => return false,
-    };
-    (1..=32).contains(&int)
-}
-
-fn str_to_u8(s: &str) -> Result<u8, std::num::ParseIntError> {
-    s.parse::<u8>()
+    ping::ping(addr, Some(timeout), Some(166), Some(3), Some(5), None).is_ok()
 }
 
 fn is_valid_ip(ip_str: &str) -> bool {
@@ -143,46 +96,24 @@ fn get_banner(mut stream: TcpStream) -> String {
     parse_server(thing.as_ref())
 }
 
-fn remove_blank_lines(text: &str) -> String {
-    text.lines()
-        .filter(|line| !line.trim().is_empty())
-        .collect::<Vec<&str>>()
-        .join("\n")
-}
-
 fn parse_server(banner: &str) -> String {
-    let mut map = HashMap::new();
-    let binding = remove_blank_lines(banner);
-    for line in binding.lines() {
-        if let Some(ordinal_value) = line.chars().next().map(|c| c as u32) {
-            if ordinal_value == 0 {
-                break;
-            }
-        }
+    let lines = || banner.lines().take_while(|line| !line.starts_with('\0'));
 
-        if !line.contains(':') && banner.lines().count() <= 2 {
-            map.insert("Server".to_string(), line.to_string());
-            continue;
-        }
-
-        if !line.to_lowercase().contains("server:") {
-            continue;
-        }
-
-        let mut parts = line.splitn(2, ':');
-        let key = parts.next().unwrap().trim();
-        let value = parts.next().unwrap().trim();
-
-        if key.eq_ignore_ascii_case("server") {
-            map.insert("Server".to_string(), value.to_string());
-            break;
-        }
+    let header = lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(key, _)| key.trim().eq_ignore_ascii_case("server"))
+        .map(|(_, value)| value.trim());
+    if let Some(server) = header {
+        return server.to_string();
     }
 
-    if let Some(s) = map.get("Server") {
-        return s.to_string();
-    }
-    "Service info not available.".to_string()
+    // Services such as SSH answer with a short plain banner instead of headers.
+    lines()
+        .filter(|line| !line.trim().is_empty() && !line.contains(':'))
+        .last()
+        .filter(|_| banner.lines().count() <= 2)
+        .unwrap_or("Service info not available.")
+        .to_string()
 }
 
 #[cfg(test)]
@@ -193,6 +124,8 @@ mod tests {
     fn test_cidr_to_ip_addresses() -> Result<(), Box<dyn std::error::Error>> {
         let expected_ips: Vec<String> = ["192.168.1.2", "192.168.1.3"].map(String::from).to_vec();
         assert_eq!(expected_ips, cidr_to_ip_addresses("192.168.1.2/31")?);
+        assert_eq!(vec!["10.0.0.7"], cidr_to_ip_addresses("10.0.0.7/32")?);
+        assert_eq!(2048, cidr_to_ip_addresses("10.0.0.7/21")?.len());
         Ok(())
     }
 
@@ -215,8 +148,10 @@ mod tests {
         assert!(matches!(result, Err(err) if err.to_string().contains("Invalid IP")));
 
         // Invalid prefix length
-        let result = cidr_to_ip_addresses("192.168.1.0/64");
-        assert!(result.is_err());
+        for size in ["64", "33", "0", "1k", " 7", ""] {
+            let result = cidr_to_ip_addresses(&format!("192.168.1.0/{size}"));
+            assert!(result.is_err(), "{size}");
+        }
     }
 
     #[test]
@@ -255,19 +190,17 @@ mod tests {
     }
 
     #[test]
-    fn test_scan_reports_invalid_targets() {
-        assert!(scan("10.0.0.0/99", vec![80]).is_err());
-        assert!(scan("not-an-ip", vec![80]).is_err());
+    fn test_parse_server_plain_banner() {
+        assert_eq!("SSH-2.0-Test", parse_server("SSH-2.0-Test\r\n"));
+        for none in ["", "\0\u{1}binary", "HTTP/1.1 200 OK\r\nX-A: b\r\n\r\nhi"] {
+            assert_eq!("Service info not available.", parse_server(none));
+        }
     }
 
     #[test]
-    fn test_is_valid_cidr_size() {
-        assert!(is_valid_cidr_size("1"));
-        assert!(is_valid_cidr_size("21"));
-        assert!(is_valid_cidr_size("32"));
-        assert!(!is_valid_cidr_size("1k"));
-        assert!(!is_valid_cidr_size(" 7"));
-        assert!(!is_valid_cidr_size(""));
+    fn test_scan_reports_invalid_targets() {
+        assert!(scan("10.0.0.0/99", vec![80]).is_err());
+        assert!(scan("not-an-ip", vec![80]).is_err());
     }
 
     #[test]

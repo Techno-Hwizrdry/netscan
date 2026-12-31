@@ -1,6 +1,5 @@
 use clap::Parser;
 use colored::*;
-use std::num::ParseIntError;
 use std::process::exit;
 
 mod text_colors;
@@ -22,8 +21,6 @@ const BANNER: &str = "
 ░▒▓█▓▒░░▒▓█▓▒░▒▓████████▓▒░  ░▒▓█▓▒░  ░▒▓███████▓▒░ ░▒▓██████▓▒░░▒▓█▓▒░░▒▓█▓▒░▒▓█▓▒░░▒▓█▓▒░
 ";
 
-const MAX_PORT: u16 = 65535;
-const MIN_PORT: u16 = 1;
 const DEFAULT_MAX: u16 = 1024;
 
 #[derive(Parser)]
@@ -36,79 +33,26 @@ struct Cli {
     ports: Option<String>,
 }
 
-fn check_port_value(port: u16) {
-    if !(MIN_PORT..=MAX_PORT).contains(&port) {
-        print_and_exit("ERROR: Invalid port value.", 1);
-    }
-}
-
-fn parse_comma_seperated_ports(ports: &str) -> Result<Vec<u16>, ParseIntError> {
-    let mut list = vec![];
-    for p in ports.split(",") {
-        let port: u16 = p.parse::<u16>()?;
-        check_port_value(port);
-        list.push(port);
-    }
-
-    Ok(list)
-}
-
-fn parse_port_range(ports: &str) -> Result<Vec<u16>, ParseIntError> {
-    let mut split = ports.split("-");
-    let start: u16 = match split.next() {
-        Some(v) => v.parse::<u16>()?,
-        None => panic!("range value is not valid, see netscan --help for more info"),
+fn parse_ports_str(ports: Option<&str>) -> Result<Vec<u16>, &'static str> {
+    let Some(ports) = ports else {
+        return Ok((1..=DEFAULT_MAX).collect());
     };
-    let end: u16 = match split.next() {
-        Some(v) => v.parse::<u16>()?,
-        None => panic!("range value is not valid, see netscan --help for more info"),
-    };
+    let parse = |p: &str| p.parse::<u16>().map_err(|_| "ERROR: Invalid port format");
 
-    check_port_value(start);
-    check_port_value(end);
-    if start > end {
-        let msg = "ERROR: starting port number must be less than ending port number.";
-        print_and_exit(msg, 1);
-    }
-
-    let mut list = vec![];
-    (start..=end).into_iter().for_each(|x| list.push(x));
-    Ok(list)
-}
-
-fn parse_ports_str(ports_opt: Option<String>) -> Result<Vec<u16>, String> {
-    if ports_opt.is_none() {
-        return Ok((1..=DEFAULT_MAX).collect::<Vec<u16>>());
-    }
-
-    let ports: &str = &ports_opt.unwrap();
-    let parseint_err_msg: String = String::from("ERROR: Invalid port format");
-
-    if ports.parse::<u16>().is_ok() {
-        let single_port: u16 = ports.parse::<u16>().unwrap();
-        check_port_value(single_port);
-        return Ok(vec![single_port]);
-    }
-
-    if ports.contains(",") {
-        let result = parse_comma_seperated_ports(ports);
-
-        match result {
-            Ok(list) => return Ok(list),
-            Err(_) => return Err(parseint_err_msg),
-        };
-    }
-
-    if ports.contains("-") {
-        let result = parse_port_range(ports);
-
-        match result {
-            Ok(list) => return Ok(list),
-            Err(_) => return Err(parseint_err_msg),
+    let list: Vec<u16> = if let Some((start, end)) = ports.split_once('-') {
+        let (start, end) = (parse(start)?, parse(end)?);
+        if start > end {
+            return Err("ERROR: starting port number must be less than ending port number.");
         }
-    }
+        (start..=end).collect()
+    } else {
+        ports.split(',').map(parse).collect::<Result<_, _>>()?
+    };
 
-    Err(parseint_err_msg)
+    if list.contains(&0) {
+        return Err("ERROR: Invalid port value.");
+    }
+    Ok(list)
 }
 
 fn print_and_exit(msg: &str, code: i32) -> ! {
@@ -140,14 +84,14 @@ fn output_hosts(hosts: Vec<Host>) {
 fn main() {
     let args = Cli::parse();
     let target = args.address;
-    let ports_from_user = args.ports.clone();
-    let ports_list = parse_ports_str(args.ports).unwrap_or_else(|e| print_and_exit(&e, 1));
+    let ports_list =
+        parse_ports_str(args.ports.as_deref()).unwrap_or_else(|e| print_and_exit(e, 1));
 
     println!("{}", BANNER.truecolor(R, G, B));
     println!("Target IP: {}", target.truecolor(R, G, B));
     println!(
         "Ports: {}",
-        ports_from_user
+        args.ports
             .unwrap_or(format!("1-{DEFAULT_MAX}"))
             .truecolor(R, G, B)
     );
@@ -164,5 +108,18 @@ mod tests {
     fn test_default_ports_include_1024() {
         let ports = parse_ports_str(None).unwrap();
         assert_eq!((Some(&1), Some(&1024)), (ports.first(), ports.last()));
+    }
+
+    #[test]
+    fn test_parse_ports_str() {
+        assert_eq!(Ok(vec![443]), parse_ports_str(Some("443")));
+        assert_eq!(Ok(vec![53, 80]), parse_ports_str(Some("53,80")));
+        assert_eq!(Ok(vec![21, 22, 23]), parse_ports_str(Some("21-23")));
+        assert_eq!(Ok(vec![65535]), parse_ports_str(Some("65535-65535")));
+        for bad in [
+            "", "abc", "0", "65536", "80,", "0,80", "0-5", "80-", "9-1", "1-2-3", "1-2,5",
+        ] {
+            assert!(parse_ports_str(Some(bad)).is_err(), "{bad}");
+        }
     }
 }
