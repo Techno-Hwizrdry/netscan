@@ -122,8 +122,7 @@ fn scan_ports(ip: String, ports: Vec<u16>) -> HashMap<&'static str, HostInfo> {
 
     let mut open_ports: HashMap<u16, String> = HashMap::new();
     ports.into_iter().for_each(|port| {
-        let host = format!("{}:{}", ip, port);
-        let socket_addr = SocketAddr::from_str(host.as_str()).unwrap();
+        let socket_addr = SocketAddr::new(ip.parse().unwrap(), port);
         if let Ok(stream) = TcpStream::connect_timeout(&socket_addr, Duration::from_secs(3)) {
             open_ports.insert(port, get_banner(stream));
         }
@@ -136,9 +135,13 @@ fn scan_ports(ip: String, ports: Vec<u16>) -> HashMap<&'static str, HostInfo> {
 
 fn get_banner(mut stream: TcpStream) -> String {
     let request = b"GET / HTTP/1.1\r\n\r\n";
-    stream.write_all(request).unwrap();
     let mut buffer = [0; 1024];
-    let bytes_read = stream.read(&mut buffer).unwrap();
+    // The port is open even if the service stays silent or drops the connection.
+    let bytes_read = stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .and_then(|_| stream.write_all(request))
+        .and_then(|_| stream.read(&mut buffer))
+        .unwrap_or(0);
     let thing = String::from_utf8_lossy(&buffer[..bytes_read]);
     parse_server(thing.as_ref())
 }
@@ -224,6 +227,26 @@ mod tests {
         let duration = Duration::from_secs(3);
         assert!(is_ip_reachable("127.0.0.1", duration));
         assert!(!is_ip_reachable("10.1.1.10", duration));
+    }
+
+    #[test]
+    fn test_get_banner_survives_silent_and_reset_connections() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        // Silent: the server side stays open but never sends anything.
+        let client = TcpStream::connect(addr).unwrap();
+        let _silent = listener.accept().unwrap();
+        assert_eq!("Service info not available.", get_banner(client));
+
+        // Reset: closing a socket with unread data sends an RST.
+        let client = TcpStream::connect(addr).unwrap();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream.peek(&mut [0; 1]).unwrap();
+        });
+        assert_eq!("Service info not available.", get_banner(client));
+        server.join().unwrap();
     }
 
     #[test]
